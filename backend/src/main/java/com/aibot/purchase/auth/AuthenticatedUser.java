@@ -26,6 +26,15 @@ public record AuthenticatedUser(
     return realUserId != null && !realUserId.equals(id);
   }
 
+  /**
+   * 积分计费主体：切换身份时由真实登录的超级用户承担 AI 消耗，否则就是本人。
+   *
+   * <p>与 {@link #id()} 刻意分开：业务数据仍归被切换用户，只有积分账户/消费流水记在超管名下。
+   */
+  public String billingUserId() {
+    return actingAs() ? realUserId : id;
+  }
+
   public static boolean isSuperAdminRole(String roleName) {
     return roleName != null && SUPER_ADMIN_ROLE.equals(roleName.trim());
   }

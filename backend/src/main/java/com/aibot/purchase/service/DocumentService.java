@@ -1,6 +1,7 @@
 package com.aibot.purchase.service;
 
 import com.aibot.purchase.common.ApiException;
+import com.aibot.purchase.common.CurrentUser;
 import com.aibot.purchase.dto.BusinessDtos.BatchDto;
 import com.aibot.purchase.dto.BusinessDtos.ProjectDto;
 import com.aibot.purchase.entity.Batch;
@@ -176,7 +177,7 @@ public class DocumentService {
         "upload", "上传单据：" + originalName, "done", uploadPayload);
     ChatMessage aiMsg = insertChatMessage(userId, projectId, batchId, "AI", "CARD",
         reply.intent(), reply.content(), "pending", reply.payload());
-    java.math.BigDecimal credits = billingService.charge(userId, projectId, batchId, "chat", null,
+    java.math.BigDecimal credits = billingService.charge(billingUserId(), projectId, batchId, "chat", null,
         analysis.usage(), aiMsg.getId());
     aiMsg.setCreditsUsed(credits);
     chatMessageMapper.updateById(aiMsg);
@@ -238,7 +239,7 @@ public class DocumentService {
         StringUtils.hasText(prepared.extractedText()) ? prepared.extractedText() : doc.getSourceText(),
         guidance, aiContext, prior);
     AiReply reply = analysis.reply();
-    java.math.BigDecimal credits = billingService.charge(doc.getUserId(), doc.getProjectId(),
+    java.math.BigDecimal credits = billingService.charge(billingUserId(), doc.getProjectId(),
         doc.getBatchId(), "chat", null, analysis.usage(), aiMsg.getId());
     aiMsg.setCreditsUsed(nz(aiMsg.getCreditsUsed()).add(nz(credits)));
     aiMsg.setContent(reply.content());
@@ -292,7 +293,7 @@ public class DocumentService {
     if ("reconciliation_export".equals(reply.intent())) {
       ChatMessage aiMsg = reconciliationChatService.finalizeAiIntent(
           userId, projectId, batchId, reply.payload(), reply.content());
-      java.math.BigDecimal credits = billingService.charge(userId, projectId, batchId, "chat",
+      java.math.BigDecimal credits = billingService.charge(billingUserId(), projectId, batchId, "chat",
           null, analysis.usage(), aiMsg.getId());
       aiMsg.setCreditsUsed(credits);
       chatMessageMapper.updateById(aiMsg);
@@ -322,7 +323,7 @@ public class DocumentService {
       }
       ChatMessage aiMsg = insertChatMessage(userId, projectId, batchId, "AI", "TEXT",
           "batch_hint", applied.replyText(reply.content()), "done", applied.payload());
-      java.math.BigDecimal credits = billingService.charge(userId, projectId, batchId, "chat",
+      java.math.BigDecimal credits = billingService.charge(billingUserId(), projectId, batchId, "chat",
           null, analysis.usage(), aiMsg.getId());
       aiMsg.setCreditsUsed(credits);
       chatMessageMapper.updateById(aiMsg);
@@ -339,7 +340,7 @@ public class DocumentService {
           marketQuoteImportService.OPTION_CONFIRM, marketQuoteImportService.OPTION_CANCEL));
       quoteMsg.setPayload(toJson(cardPayload));
       chatMessageMapper.updateById(quoteMsg);
-      java.math.BigDecimal quoteCredits = billingService.charge(userId, projectId, batchId,
+      java.math.BigDecimal quoteCredits = billingService.charge(billingUserId(), projectId, batchId,
           "chat", null, analysis.usage(), quoteMsg.getId());
       quoteMsg.setCreditsUsed(quoteCredits);
       chatMessageMapper.updateById(quoteMsg);
@@ -348,7 +349,7 @@ public class DocumentService {
 
     ChatMessage aiMsg = insertChatMessage(userId, projectId, batchId, "AI", "CARD",
         reply.intent(), reply.content(), "pending", reply.payload());
-    java.math.BigDecimal credits = billingService.charge(userId, projectId, batchId, "chat", null,
+    java.math.BigDecimal credits = billingService.charge(billingUserId(), projectId, batchId, "chat", null,
         analysis.usage(), aiMsg.getId());
     aiMsg.setCreditsUsed(credits);
     chatMessageMapper.updateById(aiMsg);
@@ -416,7 +417,7 @@ public class DocumentService {
 
     ChatMessage aiMsg = insertChatMessage(userId, doc.getProjectId(), doc.getBatchId(), "AI", "CARD",
         reply.intent(), reply.content(), "pending", reply.payload());
-    java.math.BigDecimal credits = billingService.charge(userId, doc.getProjectId(), doc.getBatchId(),
+    java.math.BigDecimal credits = billingService.charge(billingUserId(), doc.getProjectId(), doc.getBatchId(),
         "chat", null, analysis.usage(), aiMsg.getId());
     aiMsg.setCreditsUsed(credits);
     chatMessageMapper.updateById(aiMsg);
@@ -2442,6 +2443,11 @@ public class DocumentService {
     if (!StringUtils.hasText(unit)) return false;
     String normalized = unit.trim().toLowerCase();
     return List.of("吨", "t", "ton", "千克", "kg", "公斤").contains(normalized);
+  }
+
+  /** 积分计费主体：超管切换身份时由超管本人承担，业务数据仍归被切换用户。 */
+  private static String billingUserId() {
+    return CurrentUser.get().billingUserId();
   }
 
   private static BigDecimal nz(BigDecimal value) {
