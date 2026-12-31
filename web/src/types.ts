@@ -62,7 +62,7 @@ export interface Batch {
 export interface BusinessDocument {
   id: string;
   code: string;
-  type: '采购单' | '送货单' | '运输费用' | '请款单' | '付款记录' | '收款记录' | '进项发票' | '销项发票' | '结算资料' | '原始凭证';
+  type: '采购单' | '送货单' | '运输费用' | '请款单' | '付款记录' | '收款记录' | '进项发票' | '销项发票' | '结算资料' | '原始凭证' | '行情价格截图';
   supplier: string;
   projectId: string;
   batchId: string;

@@ -133,7 +133,8 @@ const docIcons = {
   进项发票: ReceiptText,
   销项发票: FileCheck2,
   结算资料: FileSpreadsheet,
-  原始凭证: FileText
+  原始凭证: FileText,
+  行情价格截图: ImageIcon
 };
 
 const projectStatus = (status: string): Project['status'] => {
@@ -158,6 +159,7 @@ const documentType = (type: string): BusinessDocument['type'] => {
   if (type === 'sales_invoice') return '销项发票';
   if (type === 'sales_settlement' || type === 'settlement_unknown') return '结算资料';
   if (type === 'evidence_only') return '原始凭证';
+  if (type === 'market_quote') return '行情价格截图';
   return '采购单';
 };
 

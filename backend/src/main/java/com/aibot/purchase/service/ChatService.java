@@ -186,6 +186,9 @@ public class ChatService {
     // 先归档它就查不到了（2026-11-04 修：导入 0 条的根因）
     var outcome = marketQuoteImportService.confirm(userId, pendingQuote.getBatchId());
     marketQuoteImportService.archivePending(pendingQuote, "confirmed");
+    // 回写数据中心归档的行情截图：同步最终确认的报价行与导入结果
+    documentService.recordQuoteCardOutcome(
+        pendingQuote.getId(), fromJson(pendingQuote.getPayload()), "confirmed", outcome.imported());
     StringBuilder content = new StringBuilder();
     if (outcome.imported() > 0) {
       content.append("已导入 ").append(outcome.imported()).append(" 条权威行情（")
@@ -217,6 +220,8 @@ public class ChatService {
   public ChatAppendResponse discardQuoteCard(String userId, String messageId) {
     ChatMessage pendingQuote = requirePendingQuoteCard(userId, messageId);
     marketQuoteImportService.archivePending(pendingQuote, "cancelled");
+    documentService.recordQuoteCardOutcome(
+        pendingQuote.getId(), fromJson(pendingQuote.getPayload()), "cancelled", 0);
     ChatMessage aiMsg = insertMessage(userId, pendingQuote.getProjectId(), pendingQuote.getBatchId(),
         "AI", "TEXT", "market_quote_card", "已放弃本次行情导入，行情库未变更。", "done", null);
     return new ChatAppendResponse(List.of(toDto(aiMsg)));

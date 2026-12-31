@@ -4114,6 +4114,43 @@ select:focus-visible {
   border-radius: 10px;
 }
 
+.data-quote-row {
+  min-width: 640px;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 0.8fr 1fr 0.9fr 0.7fr;
+  align-items: center;
+  color: #516078;
+  font-size: 10px;
+  border-top: 1px solid #e9edf3;
+}
+
+.data-quote-row:first-child {
+  border-top: 0;
+}
+
+.data-quote-row.head {
+  color: #78869a;
+  font-weight: 750;
+  background: #f5f7fa;
+}
+
+.data-quote-row > span {
+  min-width: 0;
+  padding: 8px;
+  border-right: 1px solid #e9edf3;
+}
+
+.data-quote-row > span:last-child {
+  border-right: 0;
+}
+
+.data-quote-row.empty {
+  display: block;
+  padding: 18px 10px;
+  text-align: center;
+  color: #8a96a8;
+}
+
 .data-item-row {
   min-width: 790px;
   display: grid;

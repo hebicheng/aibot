@@ -138,6 +138,10 @@ public class LedgerService {
         .orderByAsc(Document::getCreatedAt));
     // 按确认时间重放：采购单或送货单先到者建骨架，其余单据增量补齐。
     for (Document document : confirmed) {
+      // 行情价格截图只是原始资料归档，不参与台账骨架重放与金额归集
+      if (DocumentService.DOC_TYPE_MARKET_QUOTE.equals(document.getDocType())) {
+        continue;
+      }
       switch (document.getDocType()) {
         case "supply_order" -> upsertSupplySkeleton(document);
         case "delivery_note" -> {
@@ -403,6 +407,9 @@ public class LedgerService {
   }
 
   private void applySupplement(Document document) {
+    if (DocumentService.DOC_TYPE_MARKET_QUOTE.equals(document.getDocType())) {
+      return;
+    }
     if (Boolean.TRUE.equals(document.getLedgerApplied())) {
       return;
     }

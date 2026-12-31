@@ -53,6 +53,12 @@ import org.springframework.web.multipart.MultipartFile;
 public class DocumentService {
   private static final Logger log = LoggerFactory.getLogger(DocumentService.class);
 
+  /**
+   * 行情价格截图的归档类型（2026-12-31）：复用 documents 表保留原始截图与识别报价行，
+   * 供数据中心核对；不进台账、不产生采购/销售金额，取价仍只由 market_quotes 权威行情负责。
+   */
+  public static final String DOC_TYPE_MARKET_QUOTE = "market_quote";
+
   /** 「按毛利率算」未给数字时的默认毛利率（%）。 */
   static final BigDecimal DEFAULT_MARGIN_RATE = new BigDecimal("2.5");
   /** 补充说明里的毛利率指令：毛利率2.5% / 毛利2.5个点 / 毛利率为3%。 */
@@ -185,14 +191,19 @@ public class DocumentService {
     Document doc = null;
     if ("market_quote_card".equals(reply.intent())
         && reply.payload() != null && !reply.payload().isEmpty()) {
-      // 行情截图：不建单据、不进台账。卡片挂「确认导入行情/放弃」选项，
-      // 用户确认后由 MarketQuoteImportService 落库并刷新受影响批次
+      // 行情截图：不建业务单据、不进台账。卡片挂「确认导入行情/放弃」选项，
+      // 用户确认后由 MarketQuoteImportService 落库并刷新受影响批次；
+      // 同时归档一条 market_quote 资料，原图与识别报价行在数据中心可回溯核对。
       Map<String, Object> cardPayload = new LinkedHashMap<>(reply.payload());
       cardPayload.put("options", List.of(
           marketQuoteImportService.OPTION_CONFIRM, marketQuoteImportService.OPTION_CANCEL));
+      cardPayload.put("importStatus", "pending");
       aiMsg.setPayload(toJson(cardPayload));
       chatMessageMapper.updateById(aiMsg);
-      return new UploadResult(userMsg, aiMsg, null);
+      doc = createMarketQuoteDocument(
+          userId, projectId, batchId, stored, originalName, aiMsg.getId(),
+          cardPayload, reply.content(), prepared.extractedText(), userText, fileHash);
+      return new UploadResult(userMsg, aiMsg, doc);
     }
     if (reply.payload() != null && !reply.payload().isEmpty() && !"non_business".equals(reply.intent())
         && !"batch_hint".equals(reply.intent())) {
@@ -593,6 +604,9 @@ public class DocumentService {
   @Transactional
   public Document editDocument(String userId, String documentId, Map<String, Object> edits) {
     Document doc = requireOwnDocument(userId, documentId);
+    if (DOC_TYPE_MARKET_QUOTE.equals(doc.getDocType())) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "行情价格截图不支持直接修改，请在聊天行情卡中编辑后导入");
+    }
     if (!List.of("pending", "needs_clarification", "matched", "archived").contains(doc.getStatus())
         || "skip".equals(doc.getDuplicateDecision())) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "当前单据状态不允许修改");
@@ -727,6 +741,11 @@ public class DocumentService {
   @Transactional
   public void deleteDocument(String userId, String documentId) {
     Document doc = requireOwnDocument(userId, documentId);
+    if (DOC_TYPE_MARKET_QUOTE.equals(doc.getDocType())) {
+      // 行情截图只作原始资料归档：删除不回退台账、不改写聊天行情卡，已导入的权威行情保持不变
+      documentMapper.deleteById(documentId);
+      return;
+    }
     boolean confirmed = List.of("matched", "archived").contains(doc.getStatus());
     List<DocumentItem> items = getItemsInternal(documentId);
     documentMapper.deleteById(documentId); // @TableLogic → UPDATE deleted = 1
@@ -882,6 +901,67 @@ public class DocumentService {
   // ---------------------------------------------------------------------------
   // 内部方法
   // ---------------------------------------------------------------------------
+
+  /**
+   * 行情价格截图归档（2026-12-31）：只留原始截图与识别报价行，不建明细行、不进台账，
+   * 取价仍只由 market_quotes 权威行情负责。卡片确认/放弃时由 recordQuoteCardOutcome 回写导入状态。
+   */
+  private Document createMarketQuoteDocument(
+      String userId, String projectId, String batchId, FileStorage.StoredFile stored,
+      String originalName, String messageId, Map<String, Object> cardPayload,
+      String aiSummary, String sourceText, String guidanceText, String fileHash) {
+    Document doc = new Document();
+    doc.setUserId(userId);
+    doc.setProjectId(projectId);
+    doc.setBatchId(batchId);
+    doc.setDocType(DOC_TYPE_MARKET_QUOTE);
+    doc.setDocDate(date(cardPayload.get("quoteDate")));
+    doc.setStatus("archived");
+    doc.setSource(stored != null ? sourceFromFileName(originalName) : "image");
+    doc.setFileName(originalName);
+    doc.setFileUrl(stored != null ? stored.url() : null);
+    doc.setFileObjectKey(stored != null ? stored.objectKey() : null);
+    doc.setSourceText(sourceText);
+    doc.setGuidanceText(guidanceText);
+    doc.setFileHash(fileHash);
+    doc.setAiSummary(aiSummary);
+    doc.setStructuredData(toJson(cardPayload));
+    doc.setSourceMessageId(messageId);
+    // 纯归档资料，不参与台账补录与金额归集
+    doc.setLedgerApplied(true);
+    LocalDateTime now = LocalDateTime.now();
+    doc.setCreatedAt(now);
+    doc.setUpdatedAt(now);
+    documentMapper.insert(doc);
+    return doc;
+  }
+
+  /**
+   * 行情卡确认/放弃后回写归档资料的导入状态，供数据中心展示「已导入 / 已放弃」。
+   * 按 sourceMessageId 定位同一张卡对应的截图记录，不改动行情库。
+   */
+  public void recordQuoteCardOutcome(String sourceMessageId, Map<String, Object> cardPayload,
+                                     String importStatus, Integer importedRows) {
+    if (!StringUtils.hasText(sourceMessageId)) {
+      return;
+    }
+    Document doc = documentMapper.selectOne(Wrappers.<Document>lambdaQuery()
+        .eq(Document::getSourceMessageId, sourceMessageId)
+        .eq(Document::getDocType, DOC_TYPE_MARKET_QUOTE)
+        .last("LIMIT 1"));
+    if (doc == null) {
+      return;
+    }
+    // 同步卡片上最终确认的行（用户可能编辑过），去掉操作按钮等卡片专用字段
+    Map<String, Object> payload = new LinkedHashMap<>(
+        cardPayload == null ? Map.of() : cardPayload);
+    payload.remove("options");
+    payload.put("importStatus", importStatus);
+    payload.put("importedRows", importedRows);
+    doc.setStructuredData(toJson(payload));
+    doc.setUpdatedAt(LocalDateTime.now());
+    documentMapper.updateById(doc);
+  }
 
   private Document createDocumentFromPayload(String userId, String projectId, String batchId,
                                              AiReply reply, FileStorage.StoredFile stored,
@@ -2325,6 +2405,7 @@ public class DocumentService {
       case "sales_settlement" -> "销售结算单";
       case "settlement_unknown" -> "待确认结算单";
       case "evidence_only" -> "原始凭证";
+      case DOC_TYPE_MARKET_QUOTE -> "行情价格截图";
       default -> "业务单据";
     };
   }

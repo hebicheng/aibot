@@ -43,7 +43,8 @@ const DOC_TYPES = [
   ['进项发票', 'purchase_invoice'],
   ['销项发票', 'sales_invoice'],
   ['结算资料', 'sales_settlement'],
-  ['原始凭证', 'evidence_only']
+  ['原始凭证', 'evidence_only'],
+  ['行情价格截图', 'market_quote']
 ] as const;
 
 const typeLabel = (type: string) => ({
@@ -59,7 +60,8 @@ const typeLabel = (type: string) => ({
   invoice_unknown: '待确认发票',
   sales_settlement: '销售结算资料',
   settlement_unknown: '待确认结算资料',
-  evidence_only: '原始凭证'
+  evidence_only: '原始凭证',
+  market_quote: '行情价格截图'
 }[type] || '其他资料');
 
 const sourceLabel = (source: string) => ({
@@ -90,7 +92,43 @@ const financialFields = (document?: ApiDocument) => {
   }
 };
 
+type QuoteRow = {
+  name?: string;
+  spec?: string;
+  grade?: string;
+  origin?: string;
+  price?: number | string;
+  priceChange?: number | string;
+};
+
+type QuotePayload = {
+  source?: string;
+  city?: string;
+  quoteDate?: string;
+  rows?: QuoteRow[];
+  importStatus?: 'pending' | 'confirmed' | 'cancelled';
+  importedRows?: number;
+  answered?: string;
+};
+
+const quotePayload = (document?: ApiDocument): QuotePayload => {
+  if (!document?.structuredData) return {};
+  try {
+    return JSON.parse(document.structuredData) as QuotePayload;
+  } catch {
+    return {};
+  }
+};
+
+const quoteStatusLabel = (document: ApiDocument) => {
+  const quote = quotePayload(document);
+  if (quote.importStatus === 'confirmed' || quote.answered === 'confirmed') return '已导入行情';
+  if (quote.importStatus === 'cancelled' || quote.answered === 'cancelled') return '已放弃导入';
+  return '待确认导入';
+};
+
 const statusLabel = (document: ApiDocument) => {
+  if (document.docType === 'market_quote') return quoteStatusLabel(document);
   if (document.duplicateDecision === 'skip') return '重复归档';
   if (document.status === 'matched' || document.status === 'archived') return '已入库';
   if (document.status === 'discrepancy') return '有差异';
@@ -99,9 +137,9 @@ const statusLabel = (document: ApiDocument) => {
 
 const statusTone = (document: ApiDocument) => {
   const label = statusLabel(document);
-  if (label === '已入库') return 'success';
+  if (label === '已入库' || label === '已导入行情') return 'success';
   if (label === '有差异') return 'danger';
-  if (label === '重复归档') return 'neutral';
+  if (label === '重复归档' || label === '已放弃导入') return 'neutral';
   return 'warning';
 };
 
@@ -146,6 +184,53 @@ const itemDraft = (item?: ApiDocumentItem, index = 0, docType?: string): ItemDra
   salesUnitPriceManual: Boolean(item?.salesUnitPriceManual),
   amount: String(item?.amount || '')
 });
+
+/** 行情价格截图的只读详情：原图在「原始资料」页签，这里展示识别报价行与导入结果。 */
+function MarketQuoteDataView({ document }: { document: ApiDocument }) {
+  const quote = quotePayload(document);
+  const rows = quote.rows || [];
+  const status = quoteStatusLabel(document);
+  return (
+    <>
+      <div className="data-edit-note">
+        <CheckCircle2 size={16} />
+        这是原始行情价格截图与识别报价行，仅供核对；导入行情请在聊天卡片中操作，删除本记录不影响已导入的权威行情。
+      </div>
+      <div className="data-field-grid">
+        <label><span>行情来源</span><input disabled value={quote.source || '未识别'} /></label>
+        <label><span>行情城市</span><input disabled value={quote.city || '未识别'} /></label>
+        <label><span>行情日期</span><input disabled value={quote.quoteDate || document.docDate || '-'} /></label>
+        <label><span>报价行数</span><input disabled value={`${rows.length} 行`} /></label>
+        <label className="full">
+          <span>导入状态</span>
+          <input disabled value={quote.importedRows != null ? `${status}（导入 ${quote.importedRows} 条）` : status} />
+        </label>
+      </div>
+      <div className="data-items-section">
+        <div className="data-items-heading">
+          <span><strong>识别报价明细</strong><small>与聊天行情卡确认的内容一致</small></span>
+        </div>
+        <div className="data-items-table">
+          <div className="data-quote-row head">
+            <span>品名</span><span>规格</span><span>材质</span><span>钢厂/产地</span><span>价格（元/吨）</span><span>涨跌</span>
+          </div>
+          {rows.length === 0 ? (
+            <div className="data-quote-row empty">未识别出报价行</div>
+          ) : rows.map((row, index) => (
+            <div className="data-quote-row" key={index}>
+              <span>{row.name || '-'}</span>
+              <span>{row.spec || '-'}</span>
+              <span>{row.grade || '-'}</span>
+              <span>{row.origin || '-'}</span>
+              <span>{row.price == null ? '-' : String(row.price)}</span>
+              <span>{row.priceChange == null ? '-' : String(row.priceChange)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
 
 function DataRecordDrawer({
   record,
@@ -246,6 +331,7 @@ function DataRecordDrawer({
   }, [document?.id]);
 
   if (!record || !document) return null;
+  const isQuote = document.docType === 'market_quote';
   const batch = project?.batches.find((item) => item.id === document.batchId);
   const applied = document.status === 'matched' || document.status === 'archived';
   const isTransport = draft.docType === 'transport_note';
@@ -350,7 +436,9 @@ function DataRecordDrawer({
           </button>
         </div>
 
-        {section === 'data' ? (
+        {section === 'data' ? (isQuote ? (
+          <MarketQuoteDataView document={document} />
+        ) : (
           <>
             <div className="data-edit-note">
               <CheckCircle2 size={16} />
@@ -557,7 +645,7 @@ function DataRecordDrawer({
               </div>
             )}
           </>
-        ) : (
+        )) : (
           <div className="source-detail-view">
             <div className="source-preview-large">
               {['manual', 'text', 'sms'].includes(document.source) ? (
@@ -597,7 +685,7 @@ function DataRecordDrawer({
             </>
           ) : (
             <>
-              <button className="secondary-button" onClick={() => setEditing(true)}><PencilLine size={16} />修改入库数据</button>
+              {!isQuote && <button className="secondary-button" onClick={() => setEditing(true)}><PencilLine size={16} />修改入库数据</button>}
               {!applied && <button className="primary-button" disabled={busy} onClick={() => onConfirm(document.id)}><Check size={16} />确认并入库</button>}
               <button
                 className="danger-button"
@@ -643,7 +731,9 @@ export function DataCenterPage({
     const matchesType = !type || document.docType === type;
     const keyword = deferredQuery.trim().toLowerCase();
     const materialText = items.map((item) => `${item.materialName}${item.spec}`).join('');
-    return matchesType && (!keyword || `${document.docCode || ''}${document.fileName || ''}${document.supplierName || ''}${materialText}`.toLowerCase().includes(keyword));
+    const quote = document.docType === 'market_quote' ? quotePayload(document) : null;
+    const quoteText = quote ? `${quote.city || ''}${quote.source || ''}${(quote.rows || []).map((row) => `${row.name || ''}${row.spec || ''}`).join('')}` : '';
+    return matchesType && (!keyword || `${document.docCode || ''}${document.fileName || ''}${document.supplierName || ''}${materialText}${quoteText}`.toLowerCase().includes(keyword));
   });
   return (
     <>
@@ -692,18 +782,32 @@ export function DataCenterPage({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(({ document, items }) => (
-                  <tr key={document.id} onClick={() => setActiveId(document.id)}>
-                    <td><span className="data-record-kind"><ClipboardCheck size={14} />{typeLabel(document.docType)}</span><small>{document.docCode || '未编号'}</small></td>
-                    <td><strong>{projectFor(document.projectId)?.name || '-'}</strong><small>{batchFor(document)?.name || '-'}</small></td>
-                    <td>{document.supplierName || '待补充'}</td>
-                    <td>{document.docDate || '-'}</td>
-                    <td><strong>{items[0]?.materialName || '无材料明细'}</strong><small>{items.length > 1 ? `等 ${items.length} 条明细` : items[0]?.spec || '关键字段数据'}</small></td>
-                    <td className="amount-cell">{money(document.amount)}</td>
-                    <td><span className={`status-badge ${statusTone(document)}`}>{statusLabel(document)}</span></td>
-                    <td><ChevronRight size={16} /></td>
-                  </tr>
-                ))}
+                {filtered.map(({ document, items }) => {
+                  const isQuote = document.docType === 'market_quote';
+                  const quote = isQuote ? quotePayload(document) : null;
+                  const rowCount = quote?.rows?.length || 0;
+                  return (
+                    <tr key={document.id} onClick={() => setActiveId(document.id)}>
+                      <td>
+                        <span className="data-record-kind"><ClipboardCheck size={14} />{typeLabel(document.docType)}</span>
+                        <small>{document.docCode || (isQuote ? document.fileName || '价格截图' : '未编号')}</small>
+                      </td>
+                      <td><strong>{projectFor(document.projectId)?.name || '-'}</strong><small>{batchFor(document)?.name || '-'}</small></td>
+                      <td>{isQuote ? (quote?.source || '行情来源未标注') : (document.supplierName || '待补充')}</td>
+                      <td>{document.docDate || '-'}</td>
+                      <td>
+                        {isQuote ? (
+                          <><strong>{quote?.city || '行情报价'}</strong><small>{rowCount ? `${rowCount} 行报价` : '未识别报价行'}</small></>
+                        ) : (
+                          <><strong>{items[0]?.materialName || '无材料明细'}</strong><small>{items.length > 1 ? `等 ${items.length} 条明细` : items[0]?.spec || '关键字段数据'}</small></>
+                        )}
+                      </td>
+                      <td className="amount-cell">{isQuote ? '—' : money(document.amount)}</td>
+                      <td><span className={`status-badge ${statusTone(document)}`}>{statusLabel(document)}</span></td>
+                      <td><ChevronRight size={16} /></td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
